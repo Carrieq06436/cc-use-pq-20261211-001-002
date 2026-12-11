@@ -10,6 +10,10 @@ const labels = {
   remedy: "整改进度",
   verify: "整改复查",
   close: "监督闭环",
+  collectFine: "登记处罚到账",
+  collectRescue: "登记救援到账",
+  revokeFine: "撤销行政处理",
+  settleFineReceipt: "行政款项最终处理",
   publish: "冻结批次",
 };
 export async function showEvents(root, version, signal) {

@@ -1,8 +1,28 @@
-import { button, el, field, form, input, metrics, panel, status, table, minute } from "./ui.js";
+import { button, el, field, form, input, liabilityLabel, metrics, panel, status, table, minute } from "./ui.js";
 import { get, submitter } from "./api.js";
 
+function liabilityState(record) {
+  const lines = [
+    el("p", {}, "行政处理：" + liabilityLabel(record.fine, "fine") + (record.fine?.status === "revoked" ? "（已退出追偿，原核定不再继续）" : "（仍有效）")),
+    el("p", {}, "救援费用：" + liabilityLabel(record.rescue, "rescue") + "（仍可独立登记费用与到账）"),
+  ];
+  if (record.fine?.status === "revoked") {
+    const unsettled = record.fine.receiptCount - record.fine.settledCount;
+    lines.push(
+      el(
+        "p",
+        { class: unsettled ? "notice" : "muted" },
+        unsettled
+          ? "行政已到账 " + record.fine.received + " 中尚有 " + unsettled + " 笔待核清最终处理状态"
+          : "行政已到账 " + record.fine.received + " 已全部核清最终处理状态",
+      ),
+    );
+  }
+  return panel(el("h4", {}, "两项责任状态"), ...lines);
+}
 function reviewAction(record, revision, now, send) {
   const rows = [];
+  if (record.fine) rows.push(liabilityState(record));
   if (record.stage === "dual" && record.fine && record.rescue) {
     rows.push(
       form(
@@ -127,6 +147,8 @@ export async function show(root, signal) {
         ["待监督", queue.filter((row) => row.stage !== "closed").length],
         ["已逾期", dashboard.overdue.length],
         ["行政处理合计", dashboard.dual.administrative],
+        ["已撤销行政处理", dashboard.dual.revokedAmount],
+        ["撤销待核清笔数", dashboard.dual.revokedUnsettled],
         ["救援费用合计", dashboard.dual.rescue],
       ]),
       freezeForm(dashboard, sender.send),

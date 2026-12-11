@@ -20,6 +20,7 @@ test("Rollup 构建清单中的首次依赖确实不含其它岗位与重型明�
     "portal/chart.js",
     "portal/case-detail.js",
     "portal/history.js",
+    "portal/county-revoke.js",
   ]) {
     assert.equal(modules.includes(name), false);
     assert.ok(built.split.chunks.some((row) => row.modules.includes(name)));

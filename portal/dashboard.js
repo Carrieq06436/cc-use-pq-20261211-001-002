@@ -6,6 +6,8 @@ function summary(data) {
     metrics([
       ["线索案卷", data.total],
       ["行政处理合计", data.dual.administrative],
+      ["已撤销行政处理", data.dual.revokedAmount],
+      ["撤销待核清笔数", data.dual.revokedUnsettled],
       ["救援费用核定", data.dual.rescue],
       ["已回收", data.recovery.received],
       ["待回收", data.recovery.balance],

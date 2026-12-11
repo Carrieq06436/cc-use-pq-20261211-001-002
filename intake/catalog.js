@@ -2,7 +2,7 @@ export const departments = {
   ranger: { name: "山域巡护", can: ["observe", "evidence"] },
   county: {
     name: "属地执法",
-    can: ["assess", "evidence", "fine", "remedy", "collect-fine"],
+    can: ["assess", "evidence", "fine", "remedy", "collect-fine", "revoke-fine", "settle-fine"],
   },
   rescue: { name: "救援核算", can: ["cost", "collect-rescue"] },
   oversight: {
@@ -31,7 +31,20 @@ export const actions = {
   close: "确认闭环",
   collectFine: "登记处罚到账",
   collectRescue: "登记救援到账",
+  revokeFine: "撤销行政处理",
+  settleFineReceipt: "登记行政款项最终处理",
   publish: "冻结批次",
+};
+export const liabilityStatus = {
+  "not-issued": "行政金额为零未出具",
+  issued: "行政处理有效",
+  revoked: "行政处理已撤销",
+  "not-invoiced": "救援金额为零未开票",
+  assessed: "救援费用有效",
+};
+export const settlementKinds = {
+  refunded: "已退回",
+  retained: "依规留存",
 };
 export const outcomes = ["substantiated", "unsubstantiated", "inconclusive"];
 export const samplePoints = [

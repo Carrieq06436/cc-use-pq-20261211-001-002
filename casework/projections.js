@@ -2,9 +2,23 @@ import { stages } from "../intake/catalog.js";
 import { choose, number } from "../intake/guards.js";
 import { classifySignal } from "../intake/triage.js";
 
+function liabilityBrief(item) {
+  if (!item) return null;
+  const received = item.receipts.reduce((sum, row) => sum + row.amount, 0);
+  const brief = {
+    amount: item.amount,
+    status: item.status,
+    received,
+    balance: item.amount - received,
+    receiptCount: item.receipts.length,
+  };
+  if (item.status === "revoked") {
+    brief.revokedAt = item.revocation?.minute ?? null;
+    brief.settledCount = item.receipts.filter((row) => row.settlement).length;
+  }
+  return brief;
+}
 function summary(record) {
-  const fine = record.fine?.amount ?? null,
-    rescue = record.rescue?.amount ?? null;
   return {
     id: record.id,
     source: record.source,
@@ -20,8 +34,8 @@ function summary(record) {
     evidenceSeal: record.evidenceSeal,
     assessment: record.assessment ? { ...record.assessment } : null,
     investigation: record.investigation ? { ...record.investigation } : null,
-    fine: record.fine ? { ...record.fine, receipts: [...record.fine.receipts] } : null,
-    rescue: record.rescue ? { ...record.rescue, receipts: [...record.rescue.receipts] } : null,
+    fine: liabilityBrief(record.fine),
+    rescue: liabilityBrief(record.rescue),
     remedy: record.remedy ? { ...record.remedy, progress: [...record.remedy.progress] } : null,
     review: record.review ? { ...record.review } : null,
   };
@@ -40,6 +54,8 @@ export function detail(state, id) {
   return {
     ...summary(record),
     revision: state.revision,
+    fine: record.fine ? structuredClone(record.fine) : null,
+    rescue: record.rescue ? structuredClone(record.rescue) : null,
     evidence: record.evidence.map(({ body, ...meta }) => meta),
     events: state.events.filter((row) => row.id === id),
   };

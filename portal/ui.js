@@ -75,3 +75,14 @@ export function metrics(rows) {
 }
 export const status = (text, error = false) => el("p", { class: error ? "notice error" : "status", "aria-live": "polite" }, text);
 export const minute = (value) => (value == null ? "—" : String(Math.floor(value / 60)).padStart(2, "0") + ":" + String(value % 60).padStart(2, "0"));
+export const liabilityLabel = (item, kind) => {
+  if (!item) return "待核";
+  if (item.status === "revoked") return kind === "fine" ? "已撤销" : item.status;
+  const map = {
+    "not-issued": "零额未出具",
+    issued: "有效",
+    "not-invoiced": "零额未开票",
+    assessed: "有效",
+  };
+  return map[item.status] ?? item.status;
+};

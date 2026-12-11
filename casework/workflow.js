@@ -158,6 +158,39 @@ function collectFine(state, raw) {
   postReceipt(record, "fine", raw, department.name);
   return record;
 }
+function revokeFine(state, raw) {
+  const item = actor(state, raw, "revoke-fine"),
+    record = getCase(state, raw.id);
+  assertThat(["dual", "remedy", "review"].includes(record.stage), "stage", "当前阶段不能撤销行政处理", 409, {
+    current: record.stage,
+  });
+  assertThat(record.assessment?.outcome === "substantiated", "assessment", "须先确认属实调查");
+  assertThat(record.fine, "decision", "行政处理尚未核定，不能撤销", 409);
+  assertThat(record.fine.status !== "revoked", "revoked", "行政处理已经撤销", 409);
+  record.fine.status = "revoked";
+  record.fine.revocation = {
+    department: item.name,
+    minute: raw.minute,
+    reviewReference: text(raw.reviewReference, "行政复核决定编号", 80),
+    basis: text(raw.basis, "撤销依据", 500),
+  };
+  return record;
+}
+function settleFineReceipt(state, raw) {
+  actor(state, raw, "settle-fine");
+  const record = getCase(state, raw.id);
+  assertThat(record.fine?.status === "revoked", "revoked", "仅已撤销的行政处理需要登记款项最终处理", 409);
+  const entry = record.fine.receipts.find((row) => row.reference === raw.reference);
+  assertThat(entry, "receipt", "找不到该行政到账凭据", 404);
+  assertThat(!entry.settlement, "receipt", "该笔到账已登记最终处理", 409);
+  assertThat(["refunded", "retained"].includes(raw.outcome), "outcome", "需要有效的最终处理方式");
+  entry.settlement = {
+    outcome: raw.outcome,
+    note: text(raw.note, "最终处理说明", 200),
+    minute: raw.minute,
+  };
+  return record;
+}
 function collectRescue(state, raw) {
   const department = actor(state, raw, "collect-rescue"),
     record = getCase(state, raw.id);
@@ -187,6 +220,12 @@ function close(state, raw) {
   phase(record, "review");
   assertThat(record.assessment?.outcome !== "substantiated" || Boolean(record.fine && record.rescue), "dual", "双项责任未核定");
   assertThat(record.assessment?.outcome !== "substantiated" || record.remedy?.verified?.passed, "remedy", "整改尚未通过复查");
+  if (record.fine?.status === "revoked") {
+    const pending = record.fine.receipts.filter((row) => !row.settlement);
+    assertThat(pending.length === 0, "revoked", "撤销行政处理的已到账款项尚未全部核清最终处理状态", 409, {
+      unsettled: pending.map((row) => row.reference),
+    });
+  }
   record.review = {
     department: item.name,
     minute: raw.minute,
@@ -220,6 +259,8 @@ const handlers = {
   tick,
   collectFine,
   collectRescue,
+  revokeFine,
+  settleFineReceipt,
 };
 export function apply(before, raw) {
   assertThat(raw.revision === before.revision, "stale", "案卷状态已更新，请刷新", 409, { revision: before.revision });

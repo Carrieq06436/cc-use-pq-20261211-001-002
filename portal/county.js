@@ -1,4 +1,4 @@
-import { button, el, field, form, input, metrics, panel, status, table, minute } from "./ui.js";
+import { button, el, field, form, input, liabilityLabel, metrics, panel, table, minute } from "./ui.js";
 import { get, submitter } from "./api.js";
 
 function chooseEvidence(record) {
@@ -119,43 +119,15 @@ function work(record, revision, now, send) {
       ),
     );
   if (record.fine) {
-    const received = record.fine.receipts.reduce((sum, row) => sum + row.amount, 0),
-      balance = record.fine.amount - received;
-    if (balance > 0)
-      actions.push(
-        form(
-          [
-            field("行政到账凭据", input("reference", "FINE-PAY-" + record.id, { required: true })),
-            field(
-              "到账金额",
-              input("amount", balance, {
-                type: "number",
-                min: 1,
-                max: balance,
-                required: true,
-              }),
-            ),
-          ],
-          "登记行政处理到账",
-          (v) =>
-            send({
-              action: "collectFine",
-              actor: "county",
-              revision,
-              minute: now,
-              id: record.id,
-              reference: v.reference,
-              amount: Number(v.amount),
-            }),
-        ),
-      );
-    actions.push(
-      table(
-        "行政处理到账",
-        ["凭据", "金额", "时点"],
-        record.fine.receipts.map((row) => [row.reference, row.amount, minute(row.minute)]),
-      ),
-    );
+    const fineArea = el("div");
+    actions.push(fineArea);
+    import("./county-revoke.js")
+      .then(({ finePanel }) => {
+        if (fineArea.isConnected) return finePanel(fineArea, record, revision, now, send);
+      })
+      .catch((error) => {
+        if (fineArea.isConnected) fineArea.replaceChildren(el("p", { class: "notice error" }, error.message));
+      });
   }
   return panel(
     el("h3", {}, record.id + " · " + record.point + " · " + record.status),
@@ -171,6 +143,15 @@ export async function show(root, signal) {
   const refresh = button("刷新联办案卷");
   let sequence = 0;
   const sender = submitter({ feedback, signal, onSuccess: reload });
+  let listMinute = 0;
+  const workArea = el("div", { "aria-live": "polite" });
+  const openWork = async (id) => {
+    const area = el("div");
+    workArea.replaceChildren(area);
+    const full = await get("case?id=" + id, { signal });
+    if (signal.aborted || !area.isConnected) return;
+    area.replaceChildren(work(full, full.revision, listMinute, sender.send));
+  };
   async function reload() {
     const n = ++sequence;
     const [cases, raw] = await Promise.all([
@@ -180,6 +161,7 @@ export async function show(root, signal) {
     if (signal.aborted || n !== sequence) return;
     content.dataset.revision = cases.revision;
     const county = raw.departments.find((row) => row.id === "county");
+    listMinute = cases.minute;
     content.replaceChildren(
       metrics([
         ["未闭环案卷", cases.cases.filter((row) => row.stage !== "closed").length],
@@ -191,22 +173,19 @@ export async function show(root, signal) {
         ["案号", "风险点", "阶段", "调查结果", "行政处理", "救援核算", "操作"],
         cases.cases.map((row) => {
           const open = button("办理 " + row.id);
-          open.addEventListener("click", async () => {
-            const full = await get("case?id=" + row.id, { signal });
-            if (!signal.aborted)
-              content.append(work(full, cases.revision, cases.minute, sender.send));
-          });
+          open.addEventListener("click", () => openWork(row.id));
           return [
             row.id,
             row.point,
             row.status,
             row.assessment?.outcome ?? "—",
-            row.fine?.status ?? "待核",
-            row.rescue?.status ?? "待核",
+            liabilityLabel(row.fine, "fine"),
+            liabilityLabel(row.rescue, "rescue"),
             open,
           ];
         }),
       ),
+      workArea,
     );
   }
   refresh.addEventListener("click", () => reload());

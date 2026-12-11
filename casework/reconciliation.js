@@ -11,6 +11,10 @@ function accountability(state) {
   const rows = [];
   for (const record of Object.values(state.cases)) {
     if (record.assessment?.outcome !== "substantiated") continue;
+    const fineRevoked = record.fine?.status === "revoked";
+    const fineUnsettled = fineRevoked
+      ? record.fine.receipts.filter((row) => !row.settlement).length
+      : 0;
     rows.push({
       id: record.id,
       point: record.point,
@@ -18,6 +22,9 @@ function accountability(state) {
       fine: {
         assessed: record.fine?.amount ?? null,
         received: record.fine?.receipts.reduce((sum, row) => sum + row.amount, 0) ?? 0,
+        active: !fineRevoked,
+        revoked: fineRevoked,
+        unsettled: fineUnsettled,
       },
       rescue: {
         assessed: record.rescue?.amount ?? null,
@@ -27,7 +34,13 @@ function accountability(state) {
         required: Boolean(record.remedy),
         verified: record.remedy?.verified?.passed ?? null,
       },
-      missing: [...(!record.fine ? ["行政处理"] : []), ...(!record.rescue ? ["救援费用"] : []), ...(!record.remedy ? ["整改要求"] : []), ...(record.remedy && !record.remedy.verified?.passed ? ["整改复查"] : [])],
+      missing: [
+        ...(!record.fine ? ["行政处理"] : []),
+        ...(!record.rescue ? ["救援费用"] : []),
+        ...(fineUnsettled ? ["撤销行政款项待核清"] : []),
+        ...(!record.remedy ? ["整改要求"] : []),
+        ...(record.remedy && !record.remedy.verified?.passed ? ["整改复查"] : []),
+      ],
     });
   }
   return rows;

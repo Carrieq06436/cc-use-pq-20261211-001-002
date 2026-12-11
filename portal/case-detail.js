@@ -1,5 +1,69 @@
-import { button, el, field, form, input, metrics, panel, status, table, minute } from "./ui.js";
+import { button, el, field, form, input, liabilityLabel, metrics, panel, status, table, minute } from "./ui.js";
 import { get, query } from "./api.js";
+
+const actionLabels = {
+  observe: "线索登记",
+  evidence: "证据补充",
+  investigate: "启动调查",
+  assess: "调查结论",
+  fine: "行政处理",
+  cost: "救援核算",
+  recommend: "整改要求",
+  remedy: "整改进度",
+  verify: "整改复查",
+  close: "监督闭环",
+  collectFine: "登记处罚到账",
+  collectRescue: "登记救援到账",
+  revokeFine: "撤销行政处理",
+  settleFineReceipt: "行政款项最终处理",
+  publish: "冻结批次",
+};
+function liabilityPanel(data) {
+  const blocks = [];
+  if (data.fine) {
+    const fine = data.fine;
+    const rows = [
+      el("p", {}, "行政处理：" + liabilityLabel(fine, "fine") + " · 核定 " + fine.amount),
+    ];
+    if (fine.status === "revoked") {
+      rows.push(
+        panel(
+          el("h3", {}, "行政复核撤销决定"),
+          el("p", {}, "复核决定编号：" + fine.revocation.reviewReference),
+          el("p", {}, "撤销依据：" + fine.revocation.basis),
+          el("p", { class: "muted" }, fine.revocation.department + " · " + minute(fine.revocation.minute)),
+        ),
+        table(
+          "行政到账与最终处理",
+          ["凭据", "金额", "到账时点", "最终处理"],
+          fine.receipts.map((row) => [
+            row.reference,
+            row.amount,
+            minute(row.minute),
+            row.settlement
+              ? (row.settlement.outcome === "refunded" ? "已退回" : "依规留存") + " · " + row.settlement.note
+              : "待核清",
+          ]),
+        ),
+      );
+    }
+    blocks.push(panel(el("h2", {}, "行政处理"), ...rows));
+  }
+  if (data.rescue) {
+    blocks.push(
+      panel(
+        el("h2", {}, "救援费用"),
+        el("p", {}, liabilityLabel(data.rescue, "rescue") + " · 核定 " + data.rescue.amount),
+        table(
+          "救援费用到账",
+          ["凭据", "金额", "时点"],
+          data.rescue.receipts.map((row) => [row.reference, row.amount, minute(row.minute)]),
+        ),
+      ),
+    );
+  }
+  return blocks;
+}
 
 export async function openEvidence(target, id, version, signal) {
   const page = await get("evidence?" + query({ id, version, size: 5 }), {
@@ -46,7 +110,7 @@ export async function detail(root, signal) {
   const events = table(
     "案卷状态事件",
     ["版次", "时点", "办理", "阶段", "部门"],
-    data.events.map((row) => [row.sequence, minute(row.minute), row.action, row.stage, row.actor]),
+    data.events.map((row) => [row.sequence, minute(row.minute), actionLabels[row.action] ?? row.action, row.stage, row.actor]),
   );
   const assessment = data.assessment ? panel(el("h2", {}, "调查结论"), el("p", {}, data.assessment.summary), el("p", {}, data.assessment.outcome), el("p", { class: "muted" }, "引用证据封印 " + data.assessment.seal)) : null;
   root.replaceChildren(
@@ -62,6 +126,7 @@ export async function detail(root, signal) {
       el("p", {}, data.summary),
     ),
     assessment,
+    ...liabilityPanel(data),
     panel(show, evidence),
     events,
   );

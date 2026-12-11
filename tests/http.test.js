@@ -261,6 +261,117 @@ test("HTTP 处理不良请求且拒绝回滚，操作号可以在有效内容下
   await take(await send("/api/cases", { method: "POST" }), 405, "method");
 });
 
+test("行政撤销经 HTTP 入口办理，首屏列表不含撤销依据与回款全文", async (t) => {
+  const { send, get } = await server(t);
+  const create = await take(
+    await send(
+      "/api/action",
+      post({
+        action: "observe",
+        actor: "ranger",
+        revision: 0,
+        minute: 490,
+        source: "巡护合成",
+        point: "M-C",
+        observed: 480,
+        summary: "复核撤销演练",
+        evidence: { name: "记录", kind: "field-note", body: "正文" },
+      }),
+    ),
+    201,
+  );
+  const id = create.id;
+  for (const [revision, payload] of [
+    [1, { action: "assess", actor: "county", id, minute: 491, outcome: "substantiated", summary: "属实", evidenceIds: ["E0001"] }],
+    [2, { action: "fine", actor: "county", id, minute: 492, amount: 600, reference: "R-1" }],
+    [3, { action: "cost", actor: "rescue", id, minute: 493, amount: 7000, operationId: "RES-1", minutes: 40 }],
+    [4, { action: "collectFine", actor: "county", id, minute: 494, amount: 600, reference: "FINE-HTTP-1" }],
+  ]) {
+    await take(await send("/api/action", post({ revision, ...payload }, "http-revoke-" + revision)), 201);
+  }
+  const list = await get("cases");
+  const brief = list.cases.find((row) => row.id === id);
+  assert.equal(Array.isArray(brief.fine.receipts), false);
+  assert.equal("basis" in brief.fine, false);
+  await take(
+    await send(
+      "/api/action",
+      post({
+        action: "revokeFine",
+        actor: "county",
+        id,
+        revision: 5,
+        minute: 500,
+        reviewReference: "REV-HTTP-1",
+        basis: "行政复核决定撤销",
+      }, "http-revoke-6"),
+    ),
+    201,
+  );
+  await take(
+    await send(
+      "/api/action",
+      post({
+        action: "collectFine",
+        actor: "county",
+        id,
+        revision: 6,
+        minute: 501,
+        amount: 1,
+        reference: "FINE-HTTP-2",
+      }, "http-revoke-7"),
+    ),
+    409,
+    "revoked",
+  );
+  const afterList = await get("cases");
+  const afterBrief = afterList.cases.find((row) => row.id === id);
+  assert.equal(afterBrief.fine.status, "revoked");
+  assert.equal(afterBrief.fine.revokedAt, 500);
+  assert.equal("basis" in afterBrief.fine, false);
+  assert.equal(Array.isArray(afterBrief.fine.receipts), false);
+  const full = await get("case?id=" + id);
+  assert.equal(full.fine.revocation.basis, "行政复核决定撤销");
+  assert.equal(full.fine.receipts[0].reference, "FINE-HTTP-1");
+  await take(
+    await send(
+      "/api/action",
+      post({
+        action: "collectRescue",
+        actor: "rescue",
+        id,
+        revision: 6,
+        minute: 501,
+        amount: 1200,
+        reference: "RESCUE-HTTP-1",
+      }, "http-revoke-7b"),
+    ),
+    201,
+  );
+  await take(
+    await send(
+      "/api/action",
+      post({
+        action: "settleFineReceipt",
+        actor: "county",
+        id,
+        revision: 7,
+        minute: 502,
+        reference: "FINE-HTTP-1",
+        outcome: "refunded",
+        note: "原路退回",
+      }, "http-revoke-8"),
+    ),
+    201,
+  );
+  const recon = await get("reconciliation");
+  const line = recon.accountability.find((row) => row.id === id);
+  assert.equal(line.fine.revoked, true);
+  assert.equal(line.fine.active, false);
+  assert.equal(recon.financial.rows.find((row) => row.kind === "fine"), undefined);
+  assert.equal(recon.financial.revokedAssessed, 600);
+});
+
 test("安全头、短缓存摘要与版本化脚本缓存契约", async (t) => {
   const { send, root } = await server(t);
   await mkdir(join(root, "js"));

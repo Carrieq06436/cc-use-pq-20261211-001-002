@@ -1,4 +1,4 @@
-import { button, el, field, form, input, metrics, panel, status, table, minute } from "./ui.js";
+import { button, el, field, form, input, liabilityLabel, metrics, panel, status, table, minute } from "./ui.js";
 import { get, submitter } from "./api.js";
 
 function editor(record, revision, now, send) {
@@ -114,7 +114,7 @@ export async function show(root, signal) {
               const record = await get("case?id=" + row.id, { signal });
               if (!signal.aborted) content.append(editor(record, cases.revision, cases.minute, sender.send));
             });
-            return [row.id, row.point, row.assessment?.outcome, row.fine?.amount ?? "待核", row.rescue?.status ?? "待核", open];
+            return [row.id, row.point, row.assessment?.outcome, row.fine ? liabilityLabel(row.fine, "fine") : "待核", liabilityLabel(row.rescue, "rescue"), open];
           }),
       ),
     );

@@ -11,15 +11,23 @@ export function dashboard(state) {
       count: all.filter((row) => row.stage === id).length,
     }));
   const substantiated = all.filter((row) => row.assessment?.outcome === "substantiated");
+  const activeFines = substantiated.filter((row) => row.fine && row.fine.status !== "revoked"),
+    revokedFines = substantiated.filter((row) => row.fine?.status === "revoked");
   return {
     revision: state.revision,
     minute: state.minute,
     total: all.length,
     byStage,
     dual: {
-      administrative: substantiated.reduce((sum, row) => sum + (row.fine?.amount ?? 0), 0),
+      administrative: activeFines.reduce((sum, row) => sum + row.fine.amount, 0),
       rescue: substantiated.reduce((sum, row) => sum + (row.rescue?.amount ?? 0), 0),
       pending: substantiated.filter((row) => !row.fine || !row.rescue).length,
+      revokedFines: revokedFines.length,
+      revokedAmount: revokedFines.reduce((sum, row) => sum + row.fine.amount, 0),
+      revokedUnsettled: revokedFines.reduce(
+        (sum, row) => sum + row.fine.receipts.filter((entry) => !entry.settlement).length,
+        0,
+      ),
     },
     recovery: financialTotals(all),
     overdue: all
@@ -59,8 +67,15 @@ export function freeze(state, raw) {
       stage: row.stage,
       point: row.point,
       outcome: row.assessment?.outcome ?? null,
-      fine: row.fine ? { amount: row.fine.amount, receipts: [...row.fine.receipts] } : null,
-      rescue: row.rescue ? { amount: row.rescue.amount, receipts: [...row.rescue.receipts] } : null,
+      fine: row.fine
+        ? {
+            amount: row.fine.amount,
+            status: row.fine.status,
+            receipts: row.fine.receipts.map((entry) => ({ ...entry, settlement: entry.settlement ? { ...entry.settlement } : null })),
+            revocation: row.fine.revocation ? { ...row.fine.revocation } : null,
+          }
+        : null,
+      rescue: row.rescue ? { amount: row.rescue.amount, receipts: row.rescue.receipts.map((entry) => ({ ...entry })) } : null,
       deadline: row.remedy?.deadline ?? null,
       verified: row.remedy?.verified?.passed ?? null,
     }));
@@ -88,6 +103,8 @@ export function exportDashboard(data) {
     ["案卷环节", "数量"],
     ...data.byStage.map((row) => [row.name, row.count]),
     ["行政处理合计", data.dual.administrative],
+    ["已撤销行政处理", data.dual.revokedAmount],
+    ["撤销待核清款项笔数", data.dual.revokedUnsettled],
     ["救援费用核定合计", data.dual.rescue],
     ["已回收", data.recovery.received],
     ["待回收", data.recovery.balance],

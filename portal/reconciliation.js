@@ -9,13 +9,40 @@ function resultBlock(data) {
       ["行政与救援核定", data.financial.assessed],
       ["已回收", data.financial.received],
       ["未回收", data.financial.balance],
+      ["已撤销行政核定", data.financial.revokedAssessed],
+      ["撤销款项待核清", data.financial.revokedUnsettled],
       ["案卷校验失败", data.integrity.failed],
     ]),
     table(
       "双项责任逐案对照",
-      ["案号", "风险点", "阶段", "行政核定", "行政到账", "救援核定", "救援到账", "未完成项"],
-      data.accountability.map((row) => [link(row.id, "/case?id=" + row.id), row.point, row.stage, row.fine.assessed ?? "待核", row.fine.received, row.rescue.assessed ?? "待核", row.rescue.received, row.missing.join("、") || "已齐全"]),
+      ["案号", "风险点", "阶段", "行政核定", "行政状态", "行政到账", "救援核定", "救援到账", "未完成项"],
+      data.accountability.map((row) => [
+        link(row.id, "/case?id=" + row.id),
+        row.point,
+        row.stage,
+        row.fine.assessed ?? "待核",
+        row.fine.revoked ? "已撤销退出" : "有效",
+        row.fine.received,
+        row.rescue.assessed ?? "待核",
+        row.rescue.received,
+        row.missing.join("、") || "已齐全",
+      ]),
     ),
+    ...(data.financial.revokedFines.length
+      ? [
+          table(
+            "撤销行政处理款项核清",
+            ["案号", "原核定", "已到账", "已核清", "待核清"],
+            data.financial.revokedFines.map((row) => [
+              link(row.caseId, "/case?id=" + row.caseId),
+              row.assessed,
+              row.received,
+              row.settled,
+              row.unsettled,
+            ]),
+          ),
+        ]
+      : []),
     table(
       "部门待办",
       ["部门", "待办数"],

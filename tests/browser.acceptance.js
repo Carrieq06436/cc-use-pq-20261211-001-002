@@ -6,6 +6,18 @@ import { createApp } from "../casework/server.js";
 import { session } from "./browser-profile.js";
 
 const button = (page, name) => page.getByRole("button", { name, exact: true });
+function initialPaths(manifest) {
+  const byPath = new Map(manifest.chunks.map((row) => [row.path, row]));
+  const seen = new Set();
+  const follow = (path) => {
+    if (seen.has(path)) return;
+    seen.add(path);
+    const row = byPath.get(path);
+    if (row) row.imports.forEach(follow);
+  };
+  follow(manifest.entry);
+  return [...seen];
+}
 async function start(mode) {
   const server = createApp(resolve("dist", mode));
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
@@ -171,6 +183,213 @@ async function workflow(browser, mode) {
     await new Promise((done) => server.close(done));
   }
 }
+async function seedAction(base, payload, key = crypto.randomUUID()) {
+  const response = await fetch(base + "/api/action", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Operation-Id": key },
+    body: JSON.stringify(payload),
+  });
+  return { status: response.status, data: await response.json() };
+}
+async function seedRevocationCase(url) {
+  const post = (payload) => seedAction(url, payload);
+  const created = await post({
+    action: "observe",
+    actor: "ranger",
+    revision: 0,
+    minute: 490,
+    source: "合成巡护",
+    point: "M-A",
+    observed: 480,
+    summary: "行政复核演练线索",
+    evidence: { name: "巡护摘要", kind: "field-note", body: "本地合成证据，不含实地坐标" },
+  });
+  const id = created.data.id;
+  await post({
+    action: "assess",
+    actor: "county",
+    id,
+    revision: 1,
+    minute: 491,
+    outcome: "substantiated",
+    summary: "调查属实，双项责任分岗核定",
+    evidenceIds: ["E0001"],
+  });
+  await post({
+    action: "fine",
+    actor: "county",
+    id,
+    revision: 2,
+    minute: 492,
+    amount: 800,
+    reference: "SYN-RULE-1",
+  });
+  await post({
+    action: "cost",
+    actor: "rescue",
+    id,
+    revision: 3,
+    minute: 493,
+    amount: 9200,
+    operationId: "RES-REVOKE-1",
+    minutes: 70,
+  });
+  await post({
+    action: "collectFine",
+    actor: "county",
+    id,
+    revision: 4,
+    minute: 494,
+    amount: 300,
+    reference: "FINE-OLD-1",
+  });
+  await post({
+    action: "collectFine",
+    actor: "county",
+    id,
+    revision: 5,
+    minute: 495,
+    amount: 200,
+    reference: "FINE-OLD-2",
+  });
+  return id;
+}
+async function revocationFlow(browser, mode) {
+  const { server, url } = await start(mode);
+  const clients = [];
+  try {
+    const county = await session(browser, true);
+    const rescue = await session(browser, false);
+    const oversight = await session(browser, false);
+    clients.push(county, rescue, oversight);
+    const id = await seedRevocationCase(url);
+
+    await county.step(
+      "撤销前行政岗首屏只取可办状态",
+      async (page) => {
+        await page.goto(url + "/county");
+        await page.getByRole("table", { name: "联办案卷" }).waitFor();
+        const cases = await api(page, "cases");
+        const brief = cases.data.cases.find((row) => row.id === id);
+        assert.equal(brief.fine.status, "issued");
+        assert.equal(Array.isArray(brief.fine.receipts), false);
+        assert.equal("basis" in brief.fine, false);
+        assert.equal(brief.fine.receiptCount, 2);
+      },
+      { navigation: true },
+    );
+
+    await county.step("打开历史决定后才请求完整案卷", async (page) => {
+      await button(page, "办理 " + id).click();
+      await page.getByRole("button", { name: "撤销行政处理" }).waitFor();
+      const detail = await api(page, "case?id=" + id);
+      assert.equal(detail.data.fine.receipts.length, 2);
+      const responses = await page.evaluate(() =>
+        performance
+          .getEntriesByType("resource")
+          .map((row) => new URL(row.name).pathname)
+          .filter((path) => path.startsWith("/api/")),
+      );
+      assert.ok(responses.includes("/api/case"));
+    });
+
+    await county.step("移动慢网小屏提交行政复核撤销", async (page) => {
+      await page.getByLabel("行政复核决定编号").fill("REV-BROWSER-1");
+      await page.getByLabel("撤销依据").fill("行政复核决定撤销原行政处理，调查结论与救援费用继续有效");
+      await button(page, "撤销行政处理").click();
+      await page.getByText("已确认 · 第 7 版").waitFor();
+      const record = await api(page, "case?id=" + id);
+      assert.equal(record.data.fine.status, "revoked");
+      assert.equal(record.data.stage, "dual");
+      assert.equal(record.data.rescue.status, "assessed");
+    });
+
+    await county.step("旧页不能继续记行政回款且款项逐笔核清", async (page) => {
+      await button(page, "办理 " + id).click();
+      await page.getByRole("button", { name: "核清 FINE-OLD-1" }).waitFor();
+      assert.equal(await page.getByRole("button", { name: /登记行政处理到账/ }).count(), 0);
+      await page.getByText("行政回款入口已关闭").waitFor();
+      await button(page, "核清 FINE-OLD-1").click();
+      await page.getByText("已确认 · 第 8 版").waitFor();
+      await button(page, "办理 " + id).click();
+      const secondForm = page.locator("form").filter({ hasText: "核清 FINE-OLD-2" });
+      await secondForm.waitFor();
+      await secondForm.getByLabel("最终处理方式").selectOption("retained");
+      await secondForm.getByLabel("处理说明").fill("第二笔依规留存移交");
+      await button(page, "核清 FINE-OLD-2").click();
+      await page.getByText("已确认 · 第 9 版").waitFor();
+      const record = await api(page, "case?id=" + id);
+      assert.ok(record.data.fine.receipts.every((row) => row.settlement));
+      assert.deepEqual(
+        record.data.fine.receipts.map((row) => row.settlement.outcome),
+        ["refunded", "retained"],
+      );
+    });
+
+    await rescue.step("救援岗同案号仍可完成一笔新到账", async (page) => {
+      await page.goto(url + "/rescue");
+      await page.getByRole("table", { name: "待核算案卷" }).waitFor();
+      await button(page, "核算 " + id).click();
+      await page.getByLabel("到账凭据").fill("PAY-RESCUE-NEW-1");
+      await page.getByLabel("到账金额").fill("1500");
+      await button(page, "登记救援费用到账").click();
+      await page.getByText("已确认 · 第 10 版").waitFor();
+      const record = await api(page, "case?id=" + id);
+      assert.equal(record.data.rescue.receipts.at(-1).reference, "PAY-RESCUE-NEW-1");
+      assert.equal(record.data.fine.status, "revoked");
+    }, true);
+
+    await oversight.step("监督岗识别退出项有效项并完成整改闭环", async (page) => {
+      await page.goto(url + "/oversight");
+      await page.getByText("行政处理：已撤销（已退出追偿，原核定不再继续）").waitFor();
+      await page.getByText("救援费用：有效（仍可独立登记费用与到账）").waitFor();
+      await button(page, "发出整改要求").click();
+      await page.getByText("已确认 · 第 11 版").waitFor();
+      await page.goto(url + "/county");
+      await button(page, "办理 " + id).click();
+      await page.getByLabel("完成比例").fill("100");
+      await page.getByLabel("进度说明").fill("合成风险点整改已完成");
+      await button(page, "登记整改进度").click();
+      await page.getByText("已确认 · 第 12 版").waitFor();
+      await page.goto(url + "/oversight");
+      await page.getByLabel("复查结论").fill("整改与撤销款项均已复核");
+      await page.getByLabel("确认整改通过").check();
+      await button(page, "复查整改").click();
+      await page.getByText("已确认 · 第 13 版").waitFor();
+      await button(page, "确认闭环").click();
+      await page.getByText("已确认 · 第 14 版").waitFor();
+    }, true);
+
+    await oversight.step("撤销后发布的冻结报告可回读撤销状态", async (page) => {
+      await page.goto(url + "/oversight");
+      await page.getByLabel("发布批次名").fill("revoke-shift-1");
+      await button(page, "冻结当班核对").click();
+      await page.getByText("已确认 · 第 15 版").waitFor();
+      const frozen = await api(page, "freeze?name=revoke-shift-1");
+      const row = frozen.data.records.find((item) => item.id === id);
+      assert.equal(row.fine.status, "revoked");
+      assert.equal(row.fine.revocation.reviewReference, "REV-BROWSER-1");
+      assert.equal(row.rescue.amount, 9200);
+    });
+
+    const profiles = await Promise.all(clients.map((item) => item.finish()));
+    for (const profile of profiles) {
+      assert.deepEqual(profile.errors, []);
+      assert.ok(profile.steps.every((row) => !row.overflow));
+    }
+    const first = profiles[0].steps[0];
+    return {
+      id,
+      profiles,
+      firstScreenScripts: first.scripts.bytes,
+      firstScreenApi: first.api.rows.map((row) => row.path),
+      caseRecord: (await api(oversight.page, "case?id=" + id)).data,
+    };
+  } finally {
+    await Promise.all(clients.map((item) => item.close()));
+    await new Promise((done) => server.close(done));
+  }
+}
 const browser = await chromium.launch({
   args: ["--no-sandbox", "--disable-dev-shm-usage"],
 });
@@ -202,13 +421,37 @@ try {
       step.api.rows.some((row) => row.path === "/api/evidence-body"),
     ),
   );
+  const revocationSplit = await revocationFlow(browser, "split"),
+    revocationSingle = await revocationFlow(browser, "single");
+  assert.deepEqual(revocationSplit.caseRecord, revocationSingle.caseRecord);
+  const firstScreenLimit = 17 * 1024;
+  assert.ok(
+    revocationSplit.firstScreenScripts <= firstScreenLimit,
+    "行政岗首屏脚本 " + revocationSplit.firstScreenScripts + " 字节超过 17 KiB",
+  );
+  const firstScreenPaths = [...new Set(revocationSplit.firstScreenApi)].sort();
+  assert.deepEqual(firstScreenPaths, ["/api/cases", "/api/departments"]);
+  const firstScreenModules = new Set(
+    manifest.chunks
+      .filter((row) => initialPaths(manifest).includes(row.path))
+      .flatMap((row) => row.modules),
+  );
+  assert.equal(firstScreenModules.has("portal/county-revoke.js"), false);
+  assert.ok(manifest.chunks.some((row) => row.modules.includes("portal/county-revoke.js")));
   console.log(
     JSON.stringify(
       {
         chromium: browser.version(),
         firstScreen: { split: bytes, single: full },
+        countyRevocationFirstScreen: {
+          split: revocationSplit.firstScreenScripts,
+          single: revocationSingle.firstScreenScripts,
+          limit: firstScreenLimit,
+        },
         split: split.profiles,
         single: single.profiles,
+        revocationSplit: revocationSplit.profiles,
+        revocationSingle: revocationSingle.profiles,
         summary: split.summary,
       },
       null,

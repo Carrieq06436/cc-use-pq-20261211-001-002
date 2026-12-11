@@ -8,6 +8,10 @@ function recordCheck(record) {
   if (record.assessment && record.assessment.seal !== record.evidenceSeal) issues.push("调查依据封印已变化");
   if (record.fine && record.fine.receipts.reduce((sum, row) => sum + row.amount, 0) > record.fine.amount) issues.push("行政到账超过核定金额");
   if (record.rescue && record.rescue.receipts.reduce((sum, row) => sum + row.amount, 0) > record.rescue.amount) issues.push("救援到账超过核定金额");
+  if (record.fine?.status === "revoked") {
+    if (!record.fine.revocation) issues.push("撤销的行政处理缺少复核决定记录");
+    if (record.fine.receipts.some((row) => !row.settlement)) issues.push("撤销行政处理的已到账款项未全部核清最终处理状态");
+  }
   if (record.stage === "remedy" && (!record.fine || !record.rescue || !record.remedy)) issues.push("整改阶段缺少双责任或整改要求");
   if (record.stage === "closed" && !record.review) issues.push("闭环案卷缺少监督复核结论");
   if (record.assessment?.outcome === "substantiated" && (!record.fine || !record.rescue)) issues.push("属实案卷缺少双项责任核定");
@@ -43,6 +47,10 @@ export function closeReadiness(record) {
     ["双项核定", record.assessment?.outcome !== "substantiated" || Boolean(record.fine && record.rescue)],
     ["整改要求", record.assessment?.outcome !== "substantiated" || Boolean(record.remedy)],
     ["整改复查", record.assessment?.outcome !== "substantiated" || record.remedy?.verified?.passed === true],
+    [
+      "撤销款项核清",
+      record.fine?.status !== "revoked" || record.fine.receipts.every((row) => row.settlement),
+    ],
   ];
   return { ready: checks.every(([, ok]) => ok), checks };
 }
